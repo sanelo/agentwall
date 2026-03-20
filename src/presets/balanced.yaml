@@ -1,0 +1,46 @@
+# AgentWall — Balanced Preset (RECOMMENDED)
+# Read access is allowed, writes require explicit opt-in.
+# A sensible starting point for most users.
+version: 1
+
+global:
+  default_action: deny
+  log_level: info
+  audit: true
+
+agents:
+  unknown:
+    match: "*"
+    trust_level: medium
+
+policies:
+  - name: "Allow common read operations"
+    rules:
+      - action: allow
+        tool_patterns:
+          - "read_*"
+          - "search_*"
+          - "list_*"
+          - "get_*"
+          - "fetch_*"
+          - "find_*"
+          - "query"
+          - "describe_*"
+      - action: deny
+        tool_patterns:
+          - "*"
+
+redaction:
+  builtin:
+    - pii.ssn
+    - pii.credit_cards
+    - secrets.api_keys.openai
+    - secrets.api_keys.aws
+    - secrets.api_keys.github
+    - secrets.api_keys.github_oauth
+    - secrets.api_keys.slack
+    - secrets.api_keys.slack_user
+    - secrets.private_keys
+    - secrets.jwt
+    - secrets.connection_strings
+    - secrets.passwords

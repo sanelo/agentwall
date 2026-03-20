@@ -1,0 +1,150 @@
+# AgentWall — Full Configuration Reference
+# This example shows all available configuration options.
+version: 1
+
+global:
+  default_action: deny           # deny | allow — what to do when no rule matches
+  log_level: info                # debug | info | warn | error
+  audit: true                    # Enable SQLite audit log
+  audit_path: ~/.agentwall/audit.db
+
+# Agent definitions — identify connecting AI agents
+agents:
+  claude-code:
+    match:
+      process_name: "claude"     # Match by process name
+      # client_info_name: "claude-code"  # Or match by MCP clientInfo.name
+    trust_level: high            # high | medium | low | untrusted
+
+  cursor:
+    match:
+      process_name: "cursor"
+    trust_level: medium
+
+  unknown:
+    match: "*"                   # Wildcard — matches any unidentified agent
+    trust_level: untrusted
+
+# MCP Server definitions — the servers AgentWall proxies
+servers:
+  email:
+    command: "mcp-email-server"
+    args: ["--imap", "mail.example.com", "--port", "993"]
+    transport: stdio             # stdio | sse | http
+    env:
+      EMAIL_USER: "user@example.com"
+      # Don't put passwords here — use environment variables
+
+  filesystem:
+    command: "mcp-server-filesystem"
+    args: ["/home/user"]
+    transport: stdio
+
+  database:
+    command: "mcp-postgres"
+    args: ["postgresql://localhost/mydb"]
+    transport: stdio
+
+  github:
+    command: "mcp-server-github"
+    args: []
+    transport: stdio
+
+# Policy rules — the heart of AgentWall
+policies:
+  # Email: read-only for most agents
+  - name: "Email: read-only for cursor and unknown agents"
+    server: email
+    agent: ["cursor", "unknown"]
+    rules:
+      - action: allow
+        tools: ["search_emails", "read_email", "list_folders", "get_email_headers"]
+      - action: deny
+        tools: ["send_email", "draft_email", "delete_email", "move_email", "forward_email"]
+        message: "This agent is not authorized to send or modify emails"
+
+  # Email: supervised write for Claude Code
+  - name: "Email: full access for Claude Code"
+    server: email
+    agent: claude-code
+    rules:
+      - action: allow
+        tools: ["search_emails", "read_email", "list_folders", "get_email_headers"]
+      - action: allow
+        tools: ["send_email", "draft_email"]
+      - action: deny
+        tools: ["delete_email"]
+        message: "Email deletion is not permitted"
+
+  # Filesystem: scoped access
+  - name: "Filesystem: project workspace only"
+    server: filesystem
+    rules:
+      - action: allow
+        tools: ["read_file", "list_directory", "search_files"]
+        # Note: path-based conditions are a Phase 2 feature
+      - action: allow
+        tools: ["write_file", "create_directory"]
+        # Only allow for trusted agents
+      - action: deny
+        tools: ["delete_file", "move_file"]
+        message: "Destructive filesystem operations are not permitted"
+
+  # Database: read-only with no destructive queries
+  - name: "Database: read-only"
+    server: database
+    rules:
+      - action: allow
+        tools: ["query", "describe_tables", "list_tables"]
+      - action: deny
+        tools: ["execute"]
+        message: "Raw SQL execution is not permitted"
+
+  # GitHub: read + PR operations
+  - name: "GitHub: read and create PRs"
+    server: github
+    agent: claude-code
+    rules:
+      - action: allow
+        tool_patterns: ["get_*", "list_*", "search_*", "read_*"]
+      - action: allow
+        tools: ["create_pull_request", "create_issue", "add_comment"]
+      - action: deny
+        tools: ["delete_repository", "delete_branch", "force_push"]
+        message: "Destructive Git operations are not permitted"
+      - action: deny
+        tool_patterns: ["*"]
+
+# Redaction — strip PII and secrets from responses
+redaction:
+  # Built-in patterns to enable
+  builtin:
+    - pii.email_addresses
+    - pii.phone_numbers
+    - pii.ssn
+    - pii.credit_cards
+    - pii.ip_addresses
+    - secrets.api_keys.openai
+    - secrets.api_keys.aws
+    - secrets.api_keys.github
+    - secrets.api_keys.github_oauth
+    - secrets.api_keys.slack
+    - secrets.api_keys.slack_user
+    - secrets.private_keys
+    - secrets.jwt
+    - secrets.connection_strings
+    - secrets.passwords
+
+  # Custom redaction patterns
+  custom:
+    - name: "Internal project names"
+      pattern: "(Project\\s+)(Falcon|Eagle|Condor)"
+      replacement: "$1[REDACTED]"
+
+    - name: "Salary information"
+      pattern: "\\$[\\d,]+\\.?\\d*\\s*(per\\s+year|/yr|annually|salary)"
+      replacement: "[SALARY REDACTED]"
+
+    - name: "Internal employee IDs"
+      pattern: "EMP-[0-9]{6}"
+      replacement: "[EMP_ID]"

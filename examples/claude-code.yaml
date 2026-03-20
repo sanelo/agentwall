@@ -1,0 +1,60 @@
+# AgentWall — Claude Code Configuration Example
+# Optimized for Claude Code with read + supervised write access
+version: 1
+
+global:
+  default_action: deny
+  log_level: info
+  audit: true
+
+agents:
+  claude-code:
+    match:
+      process_name: "claude"
+    trust_level: high
+
+  unknown:
+    match: "*"
+    trust_level: untrusted
+
+servers:
+  # Replace these with your actual MCP servers
+  filesystem:
+    command: "mcp-server-filesystem"
+    args: ["/home/user/projects"]
+    transport: stdio
+
+  # Example: GitHub MCP server
+  # github:
+  #   command: "mcp-server-github"
+  #   args: []
+  #   transport: stdio
+
+policies:
+  - name: "Claude Code: filesystem read + write (project only)"
+    server: filesystem
+    agent: claude-code
+    rules:
+      - action: allow
+        tools: ["read_file", "write_file", "list_directory", "search_files", "create_directory"]
+      - action: deny
+        tools: ["delete_file"]
+        message: "File deletion requires manual confirmation"
+
+  - name: "Unknown agents: read-only"
+    rules:
+      - action: allow
+        tool_patterns: ["read_*", "list_*", "search_*", "get_*"]
+      - action: deny
+        tool_patterns: ["*"]
+        message: "Unknown agent — read access only"
+
+redaction:
+  builtin:
+    - secrets.api_keys.openai
+    - secrets.api_keys.aws
+    - secrets.api_keys.github
+    - secrets.private_keys
+    - secrets.jwt
+    - secrets.connection_strings
+    - secrets.passwords
