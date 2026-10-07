@@ -115,6 +115,12 @@ export class RedactionEngine {
       const allTypes: string[] = [];
       const redacted: Record<string, unknown> = {};
       for (const [key, val] of Object.entries(obj as Record<string, unknown>)) {
+        // Binary content is base64, not text. Rewriting it corrupts images/audio/resources.
+        const record = obj as Record<string, unknown>;
+        if ((key === 'blob' && typeof record.uri === 'string' && typeof record.mimeType === 'string') || (key === 'data' && (record.type === 'image' || record.type === 'audio'))) {
+          redacted[key] = val;
+          continue;
+        }
         const r = this.redactObject(val);
         redacted[key] = r.value;
         totalCount += r.count;

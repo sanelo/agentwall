@@ -31,7 +31,9 @@ export class AgentFingerprint {
     }
 
     // Try to match against agent definitions
-    for (const [agentId, agentDef] of Object.entries(this.config.agents)) {
+    const entries = Object.entries(this.config.agents);
+    const ordered = [...entries.filter(([, agent]) => agent.match !== '*'), ...entries.filter(([, agent]) => agent.match === '*')];
+    for (const [agentId, agentDef] of ordered) {
       if (!agentDef.match) continue;
 
       if (agentDef.match === '*') {
@@ -42,7 +44,7 @@ export class AgentFingerprint {
         };
       }
 
-      // Match by client_info_name or process_name
+      // Both matches use self-reported clientInfo, never authenticated OS identity.
       const matchConfig = agentDef.match as { process_name?: string; client_info_name?: string };
 
       if (matchConfig.client_info_name) {

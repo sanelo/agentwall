@@ -1,5 +1,5 @@
 # AgentWall — Full Configuration Reference
-# This example shows all available configuration options.
+# Example policies and server definitions; see README for supported options.
 version: 1
 
 global:
@@ -12,9 +12,14 @@ global:
 agents:
   claude-code:
     match:
-      process_name: "claude"     # Match by process name
+      process_name: "claude"     # Legacy substring match on clientInfo.name
       # client_info_name: "claude-code"  # Or match by MCP clientInfo.name
     trust_level: high            # high | medium | low | untrusted
+
+  codex:
+    match:
+      client_info_name: "codex*"
+    trust_level: medium
 
   cursor:
     match:
@@ -30,7 +35,7 @@ servers:
   email:
     command: "mcp-email-server"
     args: ["--imap", "mail.example.com", "--port", "993"]
-    transport: stdio             # stdio | sse | http
+    transport: stdio             # Local subprocess
     env:
       EMAIL_USER: "user@example.com"
       # Don't put passwords here — use environment variables
@@ -46,9 +51,9 @@ servers:
     transport: stdio
 
   github:
-    command: "mcp-server-github"
-    args: []
-    transport: stdio
+    transport: http
+    url: "https://api.githubcopilot.com/mcp/"
+    bearer_token_env_var: GITHUB_TOKEN
 
 # Policy rules — the heart of AgentWall
 policies:
@@ -90,12 +95,12 @@ policies:
         tools: ["delete_file", "move_file"]
         message: "Destructive filesystem operations are not permitted"
 
-  # Database: read-only with no destructive queries
+  # Database: discovery only. Generic SQL query tools can execute writes.
   - name: "Database: read-only"
     server: database
     rules:
       - action: allow
-        tools: ["query", "describe_tables", "list_tables"]
+        tools: ["describe_tables", "list_tables"]
       - action: deny
         tools: ["execute"]
         message: "Raw SQL execution is not permitted"
@@ -125,6 +130,9 @@ redaction:
     - pii.credit_cards
     - pii.ip_addresses
     - secrets.api_keys.openai
+    - secrets.api_keys.anthropic
+    - secrets.api_keys.google
+    - secrets.api_keys.github_fine_grained
     - secrets.api_keys.aws
     - secrets.api_keys.github
     - secrets.api_keys.github_oauth

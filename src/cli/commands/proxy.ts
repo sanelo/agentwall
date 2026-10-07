@@ -4,6 +4,7 @@ import { McpStdioProxy } from '../../core/proxy/mcp-stdio.js';
 import { AuditLogger } from '../../core/audit/logger.js';
 import { AuditStore } from '../../core/audit/store.js';
 import { watch } from 'chokidar';
+import { homedir } from 'node:os';
 
 export function proxyCommand(): Command {
   return new Command('proxy')
@@ -14,11 +15,12 @@ export function proxyCommand(): Command {
     .action(async (opts: { server: string; config: string; audit: boolean }) => {
       let config = loadConfig(opts.config);
 
-      const store = opts.audit
-        ? new AuditStore(config.global?.audit_path?.replace('~', process.env.HOME ?? ''))
+      const audit = opts.audit && config.global.audit;
+      const store = audit
+        ? new AuditStore(config.global?.audit_path?.replace(/^~(?=\/|$)/, homedir()))
         : undefined;
 
-      const logger = new AuditLogger(store, opts.audit);
+      const logger = new AuditLogger(store, audit);
       const proxy = new McpStdioProxy({
         serverName: opts.server,
         config,
@@ -37,18 +39,18 @@ export function proxyCommand(): Command {
         }
       });
 
-      process.on('SIGTERM', () => {
-        proxy.stop();
+      let closing = false;
+      const cleanup = async () => {
+        if (closing) return;
+        closing = true;
+        await watcher.close();
+        await proxy.stop();
         store?.close();
-        process.exit(0);
-      });
-
-      process.on('SIGINT', () => {
-        proxy.stop();
-        store?.close();
-        process.exit(0);
-      });
-
-      proxy.start();
+      };
+      proxy.on('exit', (code: number) => { process.exitCode = code; void cleanup(); });
+      process.once('SIGTERM', () => { void cleanup(); });
+      process.once('SIGINT', () => { void cleanup(); });
+      try { await proxy.start(); }
+      catch (err) { await cleanup(); throw err; }
     });
 }

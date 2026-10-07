@@ -1,396 +1,218 @@
 # 🛡️ AgentWall
 
-**The open-source security proxy for AI agents.**
+An open-source policy and redaction proxy for Model Context Protocol (MCP) servers.
 
-Control what your AI agents can see, do, and leak.  
-Works with Claude Code, Cursor, Codex, and any MCP client.
+Route MCP traffic from Claude Code, Codex, Cursor, Copilot, VS Code, or another stdio-capable MCP client through AgentWall. It checks tool calls against your policy, redacts text in responses, and records decisions in a local SQLite audit log.
 
-<!-- DEMO GIF PLACEHOLDER -->
-> 📹 *Demo GIF coming soon — shows install → init → monitor with live requests, denials, and redactions*
+## What's new in 0.2
 
-[![npm version](https://img.shields.io/npm/v/agentwall)](https://www.npmjs.com/package/agentwall)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Built by Architop](https://img.shields.io/badge/Built%20by-Architop-6366f1)](https://architop.co)
+- Local **stdio**, remote **Streamable HTTP**, and legacy **SSE** upstream connections through the MCP TypeScript SDK.
+- Setup imports Claude Code, Codex TOML, Cursor, Copilot, VS Code JSON with comments, and Claude Desktop configurations.
+- Setup preserves server credentials and working directories, backs up client files, avoids duplicate names, and patches only selected source entries.
+- Structured tool results, JSON-RPC errors, and data-bearing server messages receive text redaction. JSON-RPC IDs remain unchanged.
+- Denied tools are hidden from discovery. Unsupported experimental tasks are rejected before execution.
+- Updated credential patterns, maintained Node runtimes, integration tests, and package smoke tests.
 
----
+See the [assessment and implementation priorities](docs/modernization.md) and [changelog](CHANGELOG.md).
 
-## The Problem
+## Quick start
 
-You gave Claude Code access to your email. Now it can:
+Requires **Node.js 22.12 or newer**. CI checks Node 22 and 24.
 
-- ✅ Search your inbox *(you wanted this)*
-- ❌ Send emails as you *(you didn't want this)*
-- ❌ Read your salary negotiations *(definitely didn't want this)*
-- ❌ Access your `.ssh` keys *(oh no)*
+```sh
+# Build the current GitHub version (0.2 has not been published to npm yet).
+git clone https://github.com/sanelo/agentwall.git
+cd agentwall
+npm ci
+npm run build
+npm install -g .
 
-AI agents are powerful. But **power without guardrails is a liability.**
-
-Every developer running Claude Code, Cursor, or Codex is one bad prompt away from an agent that:
-- Exfiltrates API keys from file responses
-- Sends emails it shouldn't
-- Deletes files you didn't ask it to
-
----
-
-## The Solution
-
-AgentWall sits between your AI agents and your data.  
-**One config file. Full control. Zero agent changes.**
-
-```bash
-npm install -g agentwall
-agentwall init    # 60-second interactive setup
-agentwall monitor # Watch everything in real-time
-```
-
-Every request gets evaluated against your policy before it reaches the data source. Sensitive data gets redacted before it reaches the agent. Everything gets logged.
-
----
-
-## How It Works
-
-```
-┌─────────────┐     ┌──────────────────────────────┐     ┌──────────────┐
-│             │     │         AgentWall             │     │              │
-│  AI Agent   │────▶│  Policy Engine → Redaction    │────▶│  MCP Server  │
-│ (MCP stdio) │     │                               │     │  (email, fs, │
-│             │◀────│  Audit Log ← Every request    │◀────│   database)  │
-└─────────────┘     └──────────────────────────────┘     └──────────────┘
-```
-
-**AgentWall works as an MCP stdio proxy.** Your AI agent connects to AgentWall, which wraps your real MCP servers. The agent never knows it's there — it just sees an MCP server.
-
-**One line change** to your MCP client config:
-
-```json
-// Before
-{
-  "mcpServers": {
-    "email": { "command": "mcp-email-server", "args": ["--imap", "mail.example.com"] }
-  }
-}
-
-// After — route through AgentWall
-{
-  "mcpServers": {
-    "email": {
-      "command": "agentwall",
-      "args": ["proxy", "--server", "email"]
-    }
-  }
-}
-```
-
-`agentwall init` makes this change automatically.
-
----
-
-## Quick Start
-
-**1. Install**
-```bash
-npm install -g agentwall
-```
-
-**2. Run the setup wizard**
-```bash
 agentwall init
-```
-The wizard detects your MCP servers, lets you pick a security preset, generates a config, and optionally patches your MCP client configs.
-
-**3. Watch the monitor**
-```bash
 agentwall monitor
 ```
 
-**4. Query the audit log**
-```bash
-agentwall log --last 50
-agentwall log --action deny
-agentwall log --agent claude-code
-```
+The wizard reads known MCP configurations in your home directory and current project. It lets you select servers and a security preset, then optionally routes those client entries through AgentWall. Run it from the project whose MCP servers you want to import.
 
----
+An existing AgentWall config is never overwritten. Use `--config /absolute/path/to/new.yaml` for another setup. Client backups are saved beside the originals with `.agentwall-<timestamp>.bak` names and restricted file permissions. TOML rewriting preserves settings but reformats the file and removes comments; the backup retains the original text.
 
-## Policy Examples
+Already wrapped, disabled, SDK-only, interactive-input, and explicit OAuth-provider entries are skipped with a message. Client-managed OAuth login sessions are not transferred: configure upstream authentication manually using headers or an environment-backed bearer token.
 
-### Email: Read-Only
+## Configure a server manually
 
-```yaml
-policies:
-  - name: "Email: read-only"
-    server: email
-    rules:
-      - action: allow
-        tools: ["search_emails", "read_email", "list_folders"]
-      - action: deny
-        tools: ["send_email", "delete_email", "move_email"]
-        message: "Email modification is not permitted"
-```
-
-### Filesystem: Pattern-Based Access
-
-```yaml
-policies:
-  - name: "Filesystem: allow reads, deny writes"
-    server: filesystem
-    rules:
-      - action: allow
-        tool_patterns: ["read_*", "list_*", "search_*"]
-      - action: deny
-        tool_patterns: ["*"]
-```
-
-### Per-Agent Access Tiers
-
-```yaml
-agents:
-  claude-code:
-    match:
-      process_name: "claude"
-    trust_level: high
-  cursor:
-    match:
-      process_name: "cursor"
-    trust_level: medium
-
-policies:
-  - name: "High trust: read + write"
-    agent: claude-code
-    rules:
-      - action: allow
-        tool_patterns: ["read_*", "write_*", "create_*"]
-
-  - name: "Medium trust: read only"
-    agent: cursor
-    rules:
-      - action: allow
-        tool_patterns: ["read_*", "list_*", "search_*"]
-      - action: deny
-        tool_patterns: ["*"]
-```
-
-### PII & Secret Redaction
-
-```yaml
-redaction:
-  builtin:
-    - pii.email_addresses    # → [EMAIL]
-    - pii.phone_numbers      # → [PHONE]
-    - pii.ssn                # → [SSN]
-    - pii.credit_cards       # → [CREDIT_CARD]
-    - secrets.api_keys.openai   # → [API_KEY]
-    - secrets.api_keys.aws      # → [API_KEY]
-    - secrets.private_keys      # → [PRIVATE_KEY]
-    - secrets.jwt               # → [JWT]
-    - secrets.passwords         # → password: [REDACTED]
-  custom:
-    - name: "Salary info"
-      pattern: "\\$[\\d,]+(/yr|annually)"
-      replacement: "[SALARY REDACTED]"
-```
-
----
-
-## Security Presets
-
-Pick a preset with `agentwall init` or reference it in your config:
-
-| Preset | Default Action | What It Does |
-|--------|---------------|--------------|
-| 🔴 **paranoid** | `deny` | Everything blocked unless explicitly allowed. Redacts all PII + secrets. |
-| 🟡 **balanced** | `deny` | Read operations (`read_*`, `list_*`, etc.) allowed. Writes blocked. Redacts secrets. |
-| 🟢 **permissive** | `allow` | Everything allowed. Just logs and redacts secrets. |
-
----
-
-## CLI Reference
-
-```
-agentwall
-
-Commands:
-  init                    Interactive setup wizard
-  proxy --server <name>   Start proxy for a specific MCP server
-  start                   Show setup instructions for all servers
-  monitor                 Live terminal UI — real-time request visualization
-  log [options]           Query audit log
-  status                  Show config and stats
-  config validate         Validate config file
-
-Flags:
-  --config, -c <path>     Config file path (default: ~/.agentwall/config.yaml)
-```
-
-### `agentwall log` flags
-
-```bash
-agentwall log --last 50          # Last 50 events
-agentwall log --agent claude-code  # Filter by agent
-agentwall log --action deny       # Show denials only
-agentwall log --server email      # Filter by server
-agentwall log --since 2026-03-01  # Since a date
-agentwall log --format json       # JSON output
-```
-
----
-
-## Architecture
-
-```
-agentwall/
-├── src/
-│   ├── core/
-│   │   ├── proxy/
-│   │   │   └── mcp-stdio.ts    # MCP stdio proxy engine
-│   │   ├── policy/
-│   │   │   ├── engine.ts       # Rule evaluation
-│   │   │   ├── parser.ts       # YAML config parsing (Zod validation)
-│   │   │   └── matcher.ts      # Glob/exact tool name matching
-│   │   ├── redact/
-│   │   │   ├── patterns.ts     # Built-in PII + secret patterns
-│   │   │   └── engine.ts       # Redaction pipeline
-│   │   ├── audit/
-│   │   │   ├── store.ts        # SQLite audit store
-│   │   │   └── logger.ts       # Event emitter + structured logging
-│   │   └── identity/
-│   │       └── fingerprint.ts  # Agent identification
-│   ├── cli/
-│   │   ├── commands/           # CLI commands (init, proxy, monitor, log...)
-│   │   └── tui/
-│   │       └── Monitor.tsx     # Ink-based live dashboard
-│   └── presets/                # paranoid.yaml, balanced.yaml, permissive.yaml
-├── tests/                      # Vitest unit tests
-└── examples/                   # Sample configs
-```
-
-**Policy evaluation order:**
-1. Agent identification (from MCP `initialize` handshake)
-2. Find matching policies (agent + server filter)
-3. Most specific policy first (agent+server > server-only > global)
-4. First matching rule within a policy wins
-5. Default action if no rule matches
-6. Redaction runs on responses (never on requests)
-7. Audit log written regardless of outcome
-
----
-
-## Built-in Redaction Patterns
-
-| Pattern ID | Matches | Replacement |
-|------------|---------|-------------|
-| `pii.email_addresses` | `user@example.com` | `[EMAIL]` |
-| `pii.phone_numbers` | `(555) 123-4567` | `[PHONE]` |
-| `pii.ssn` | `123-45-6789` | `[SSN]` |
-| `pii.credit_cards` | `4111-1111-1111-1111` | `[CREDIT_CARD]` |
-| `pii.ip_addresses` | `192.168.1.100` | `[IP_ADDR]` |
-| `secrets.api_keys.openai` | `sk-abc123...` | `[API_KEY]` |
-| `secrets.api_keys.aws` | `AKIA...` | `[API_KEY]` |
-| `secrets.api_keys.github` | `ghp_...` | `[TOKEN]` |
-| `secrets.api_keys.slack` | `xoxb-...` | `[TOKEN]` |
-| `secrets.private_keys` | `-----BEGIN RSA PRIVATE KEY...` | `[PRIVATE_KEY]` |
-| `secrets.jwt` | `eyJhbGci...` | `[JWT]` |
-| `secrets.connection_strings` | `postgresql://user:pass@host/db` | `[CONN_STRING]` |
-| `secrets.passwords` | `password: hunter2` | `password: [REDACTED]` |
-
----
-
-## Config Reference
-
-Config file location: `~/.agentwall/config.yaml`
+Create `~/.agentwall/config.yaml`:
 
 ```yaml
 version: 1
 
 global:
-  default_action: deny    # deny | allow
-  log_level: info         # debug | info | warn | error
+  default_action: deny
   audit: true
-  audit_path: ~/.agentwall/audit.db
-
-agents:
-  my-agent:
-    match:
-      process_name: "claude"     # Match by process name
-      client_info_name: "claude" # Or by MCP clientInfo.name
-    trust_level: high            # high | medium | low | untrusted
+  request_timeout_ms: 120000
 
 servers:
-  my-server:
-    command: "mcp-server-binary"
-    args: ["--arg1", "value"]
-    transport: stdio             # stdio | sse | http
+  filesystem:
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
+    cwd: /path/to/project
     env:
-      MY_ENV_VAR: "value"
+      EXAMPLE_SETTING: "value"
+
+  remote:
+    transport: http
+    url: https://mcp.example.com/mcp
+    bearer_token_env_var: MCP_TOKEN
+    headers:
+      X-Region: us-east-1
+    # For legacy SSE servers, use transport: sse and their SSE endpoint.
+    # env_headers: { X-API-Key: MCP_API_KEY }
 
 policies:
-  - name: "My policy"
-    server: my-server            # Optional: target specific server
-    agent: my-agent              # Optional: target specific agent (or list)
+  - name: Filesystem reads
+    server: filesystem
     rules:
-      - action: allow            # allow | deny
-        tools: ["specific_tool"] # Exact tool names
-        tool_patterns: ["read_*"] # Glob patterns
-        message: "Custom message shown on deny"
+      - action: allow
+        tools: [read_file, read_text_file, list_directory, search_files]
+      - action: deny
+        tool_patterns: ["*"]
+
+  - name: Remote reads
+    server: remote
+    rules:
+      - action: allow
+        tools: [search_docs, get_document]
 
 redaction:
-  builtin:
-    - pii.email_addresses
-    - secrets.api_keys.openai
+  builtin: ["secrets.*", pii.ssn, pii.credit_cards]
   custom:
-    - name: "Custom pattern"
-      pattern: "regex here"
+    - name: Internal references
+      pattern: 'INTERNAL-[0-9]{6}'
       replacement: "[REDACTED]"
 ```
 
----
+Keep credentials in environment variables when possible. `${VAR}`, `${VAR:-fallback}`, and `${env:VAR}` in server settings expand at runtime; missing variables fail startup. HTTP/SSE requires `url`; stdio requires `command`. Mixing process and remote transport settings is rejected.
 
-## FAQ
+Policies use **upstream tool names**, before the client adds a server prefix. Resources use `resource:<uri>`; prompts use `prompt:<name>`; completions use `completion/complete`. Explicitly allow the operations you need.
 
-**Q: Can agents bypass AgentWall?**  
-A: Only if they know the raw MCP server command and have access to run it directly. Don't give agents that information. Use AgentWall's command in your MCP client config, not the raw server command.
+## Connect your agent
 
-**Q: Does AgentWall add latency?**  
-A: Policy evaluation is < 1ms. Redaction is < 5ms per KB. Total overhead is under 10ms — well within network/IO noise.
+AgentWall always presents a stdio server to the agent, even when its upstream is remote.
 
-**Q: Does AgentWall see my credentials?**  
-A: AgentWall spawns your MCP server (which has credentials) but doesn't store credentials itself. Your credentials stay in your MCP server's config or environment variables.
+### Claude Code
 
-**Q: What happens if AgentWall crashes?**  
-A: The proxy process exits, and the MCP session fails gracefully. Your data sources remain unaffected.
-
-**Q: Can I run multiple servers simultaneously?**  
-A: Yes — configure each server separately in your MCP client config, each pointing to `agentwall proxy --server <name>`.
-
----
-
-## Contributing
-
-Contributions welcome! See [CONTRIBUTING.md](docs/CONTRIBUTING.md).
-
-```bash
-git clone https://github.com/sanelo/agentwall
-cd agentwall
-npm install
-npm run dev
-npm test
+```sh
+claude mcp add --transport stdio --scope user guarded -- \
+  agentwall proxy --server filesystem --config /absolute/path/to/config.yaml
 ```
 
-Good first issues are labeled [`good-first-issue`](https://github.com/sanelo/agentwall/labels/good-first-issue).
+Or put the following entry in a project `.mcp.json`. Cursor uses the same shape in `.cursor/mcp.json` or `~/.cursor/mcp.json`:
 
----
+```json
+{
+  "mcpServers": {
+    "guarded": {
+      "command": "agentwall",
+      "args": ["proxy", "--server", "filesystem", "--config", "/absolute/path/to/config.yaml"]
+    }
+  }
+}
+```
 
-## License
+### Codex
 
-MIT © [Architop](https://architop.co)
+```sh
+codex mcp add guarded -- \
+  agentwall proxy --server filesystem --config /absolute/path/to/config.yaml
+```
 
----
+Or add to `~/.codex/config.toml`:
 
-## Built by [Architop](https://architop.co)
+```toml
+[mcp_servers.guarded]
+command = "agentwall"
+args = ["proxy", "--server", "filesystem", "--config", "/absolute/path/to/config.yaml"]
+# Forward environment-backed upstream credentials when needed:
+env_vars = ["MCP_TOKEN"]
+```
 
-We help companies build secure AI-powered software.  
-AgentWall is our open-source contribution to the developer community.
+### Copilot and VS Code
 
-**Need custom AI security solutions?** [Let's talk →](https://architop.co/contact)
+Copilot can launch the same wrapper:
 
-*"You wouldn't run a server without a firewall. Why are you running AI agents without AgentWall?"*
+```sh
+copilot mcp add guarded -- \
+  agentwall proxy --server filesystem --config /absolute/path/to/config.yaml
+```
+
+The wizard also detects `~/.copilot/mcp-config.json` and project `.github/mcp.json`. Portable `.mcp.json` works across compatible clients.
+
+Use `.vscode/mcp.json`, whose top-level key is `servers`:
+
+```json
+{
+  "servers": {
+    "guarded": {
+      "type": "stdio",
+      "command": "agentwall",
+      "args": ["proxy", "--server", "filesystem", "--config", "/absolute/path/to/config.yaml"]
+    }
+  }
+}
+```
+
+Remove direct entries for upstream servers if you intend all their MCP traffic to pass through AgentWall. Restart or reconnect the client after changing configuration.
+
+Configuration references: [Claude Code](https://code.claude.com/docs/en/mcp), [Codex](https://developers.openai.com/codex/mcp), [Cursor](https://docs.cursor.com/context/model-context-protocol), [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), and [VS Code](https://code.visualstudio.com/docs/copilot/customization/mcp-servers).
+
+## Policies and presets
+
+Matching policies are evaluated from most specific to least specific: agent + server, server only, agent only, then global. The first matching rule wins; otherwise `global.default_action` applies. Rules support exact `tools` names and `tool_patterns` globs (`*`, `?`).
+
+| Preset | Default | Behavior |
+| --- | --- | --- |
+| paranoid | deny | No execution allowed until you add rules; all built-in PII and secret patterns enabled. |
+| balanced | deny | Common read-named tools allowed; secrets, SSNs, and credit cards redacted. |
+| permissive | allow | Supported operations allowed; secrets redacted. |
+
+**Review allowlists.** A tool named `read_*` or annotated as read-only can still have side effects. The balanced preset no longer automatically allows a generic SQL `query` tool, because it may execute writes. Path, SQL, and rate-limit `conditions` are not implemented and now fail validation instead of silently doing nothing.
+
+Agent matching uses self-reported MCP `clientInfo.name`. The legacy `process_name` field checks a substring of that same name; it does not inspect the operating system process. Specific definitions take priority over wildcard fallbacks. These labels can help route policy but must not establish privileged access to an untrusted client.
+
+## Redaction and protocol boundaries
+
+Redaction scans string values in tool results (including `structuredContent`), resource and prompt responses, error payloads, and data-bearing server requests/notifications. Image/audio base64 and resource blobs are preserved without scanning. Regex detection can miss encoded, split, or unfamiliar secrets and can produce false positives; it is not a complete data-loss prevention system.
+
+Built-ins include OpenAI project/service-account keys, Anthropic and Google API keys, AWS access IDs, GitHub classic/fine-grained tokens, Slack tokens, private keys, JWTs, connection strings, passwords, and common PII. Use `secrets.*`, `pii.*`, specific pattern IDs, or `*`; unknown IDs and invalid custom regexes fail validation.
+
+The proxy preserves initialization, negotiated protocol versions, tool metadata, pagination, progress, cancellation, and server-initiated sampling/elicitation/roots exchanges. Experimental task capabilities are removed; task methods, task-augmented calls, and task-only tools are blocked until their lifecycle and result authorization are implemented. Arbitrary extension execution methods are rejected. Protocol support follows the installed MCP SDK; unreleased protocol drafts are not promised.
+
+AgentWall protects **only MCP connections routed through it**. It does not sandbox an agent's built-in shell, file, browser, or network tools. A client that can launch the raw upstream server or directly reach its endpoint can bypass this proxy. Use OS/container restrictions and upstream least-privilege credentials where stronger isolation is required.
+
+## CLI
+
+```sh
+agentwall init --preset balanced --config /path/to/config.yaml
+agentwall proxy --server filesystem --config /path/to/config.yaml
+agentwall start                    # Show client connection instructions
+agentwall config validate
+agentwall monitor
+agentwall status
+agentwall log --last 50
+agentwall log --action deny
+agentwall log --server filesystem --format json
+```
+
+Each command accepts `--config`. The default is `$XDG_CONFIG_HOME/config.yaml` when set, otherwise `~/.agentwall/config.yaml`. Audit storage defaults to `~/.agentwall/audit.db`; set `global.audit_path` to customize it. `global.audit: false` or `proxy --no-audit` disables persistent audit logging.
+
+Policy and redaction changes reload during an active proxy session. Changing an upstream command, URL, environment, or authentication settings requires reconnecting the client. Request timeouts produce an error and cancel upstream work; late responses are dropped. Diagnostics use stderr, leaving stdout exclusively for MCP traffic.
+
+## Development
+
+```sh
+npm ci
+npm run check         # Typecheck, unit/integration tests, build
+npm run test:package  # Exercise the packed CLI, presets, MCP, and SQLite
+npm audit
+```
+
+See [contributing](docs/CONTRIBUTING.md). MIT © [Architop](https://architop.co).

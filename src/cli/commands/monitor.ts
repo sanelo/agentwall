@@ -27,7 +27,7 @@ export function monitorCommand(): Command {
         }
       }
 
-      const auditPath = join(homedir(), '.agentwall', 'audit.db');
+      const auditPath = config?.global.audit_path?.replace(/^~(?=\/|$)/, homedir()) ?? join(homedir(), '.agentwall', 'audit.db');
       const store = new AuditStore(auditPath);
 
       const { unmount, waitUntilExit } = render(

@@ -3,6 +3,7 @@ import { homedir } from 'os';
 import { join } from 'path';
 import * as YAML from 'yaml';
 import { z } from 'zod';
+import { resolvePatterns } from '../redact/patterns.js';
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
@@ -26,8 +27,9 @@ const RuleSchema = z.object({
         })
         .optional(),
     })
-    .optional(),
-});
+    .optional()
+    .refine((value) => value === undefined, 'Policy conditions are not implemented; use explicit tool allowlists'),
+}).strict();
 
 const PolicySchema = z.object({
   name: z.string(),
@@ -37,10 +39,22 @@ const PolicySchema = z.object({
 });
 
 const ServerSchema = z.object({
-  command: z.string(),
+  command: z.string().min(1).optional(),
   args: z.array(z.string()).optional(),
   transport: z.enum(['stdio', 'sse', 'http']).optional().default('stdio'),
   env: z.record(z.string()).optional(),
+  cwd: z.string().optional(),
+  url: z.string().url().optional(),
+  headers: z.record(z.string()).optional(),
+  env_headers: z.record(z.string()).optional(),
+  bearer_token_env_var: z.string().optional(),
+}).strict().superRefine((server, ctx) => {
+  const local = server.transport === 'stdio';
+  if (local && !server.command) ctx.addIssue({ code: 'custom', message: 'stdio requires command', path: ['command'] });
+  if (!local && !server.url) ctx.addIssue({ code: 'custom', message: 'http/sse requires url', path: ['url'] });
+  if (server.url && !/^https?:\/\//.test(server.url)) ctx.addIssue({ code: 'custom', message: 'Only http/https URLs are supported', path: ['url'] });
+  if (local && (server.url || server.headers || server.env_headers || server.bearer_token_env_var)) ctx.addIssue({ code: 'custom', message: 'Remote options require http/sse transport' });
+  if (!local && (server.command || server.args || server.cwd || server.env)) ctx.addIssue({ code: 'custom', message: 'Process options require stdio transport' });
 });
 
 const AgentMatchSchema = z.object({
@@ -55,14 +69,14 @@ const AgentSchema = z.object({
 
 const CustomPatternSchema = z.object({
   name: z.string(),
-  pattern: z.string(),
+  pattern: z.string().refine((pattern) => { try { new RegExp(pattern, 'g'); return true; } catch { return false; } }, 'Invalid regular expression'),
   replacement: z.string(),
 });
 
 const RedactionSchema = z.object({
-  builtin: z.array(z.string()).optional(),
+  builtin: z.array(z.string().refine((id) => id === '*' || resolvePatterns([id]).length > 0, 'Unknown redaction pattern')).optional(),
   custom: z.array(CustomPatternSchema).optional(),
-  overrides: z.record(z.any()).optional(),
+  overrides: z.record(z.any()).optional().refine((value) => value === undefined, 'Redaction overrides are not implemented'),
 });
 
 const GlobalSchema = z.object({
@@ -70,6 +84,7 @@ const GlobalSchema = z.object({
   log_level: z.enum(['debug', 'info', 'warn', 'error']).optional().default('info'),
   audit: z.boolean().optional().default(true),
   audit_path: z.string().optional(),
+  request_timeout_ms: z.number().int().positive().optional().default(120000),
 });
 
 export const ConfigSchema = z.object({

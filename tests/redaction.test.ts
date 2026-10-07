@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { RedactionEngine } from '../src/core/redact/engine.js';
+import { parseConfig } from '../src/core/policy/parser.js';
 import type { AgentWallConfig } from '../src/core/policy/parser.js';
 
 function makeConfig(builtinPatterns: string[], custom?: Array<{ name: string; pattern: string; replacement: string }>): AgentWallConfig {
@@ -175,5 +176,34 @@ describe('RedactionEngine', () => {
       expect(result.text).toBe(text);
       expect(result.count).toBe(0);
     });
+  });
+});
+
+describe('Modern credential formats', () => {
+  it('redacts complete provider tokens, including long keys with separators', () => {
+    const engine = new RedactionEngine(parseConfig('redaction: { builtin: ["secrets.*"] }'));
+    for (const token of [
+      'sk-proj-' + 'a_'.repeat(80),
+      'sk-svcacct-' + 'b-'.repeat(80),
+      'sk-ant-api03-' + 'c_'.repeat(50),
+      'github_pat_' + 'd_'.repeat(40),
+      'AIza' + 'e'.repeat(35),
+      'ASIA' + 'F'.repeat(16),
+    ]) {
+      const result = engine.redact(token);
+      expect(result.count).toBe(1);
+      expect(result.text).toMatch(/^\[(API_KEY|TOKEN)\]$/);
+    }
+  });
+});
+
+
+describe('Binary redaction boundaries', () => {
+  it('scans arbitrary blob fields while preserving MCP resource binary content', () => {
+    const engine = new RedactionEngine(parseConfig('redaction: { custom: [{ name: secret, pattern: TOPSECRET, replacement: "[REDACTED]" }] }'));
+    const result = engine.redactObject({ structuredContent: { blob: 'TOPSECRET' }, content: [{ type: 'resource', resource: { uri: 'file:///image', mimeType: 'image/png', blob: 'TOPSECRET' } }] });
+    expect((result.value as any).structuredContent.blob).toBe('[REDACTED]');
+    expect((result.value as any).content[0].resource.blob).toBe('TOPSECRET');
+    expect(result.count).toBe(1);
   });
 });

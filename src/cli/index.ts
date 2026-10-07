@@ -13,7 +13,7 @@ const program = new Command();
 program
   .name('agentwall')
   .description('🛡️  The open-source security proxy for AI agents')
-  .version('0.1.0');
+  .version('0.2.0');
 
 program.addCommand(initCommand());
 program.addCommand(proxyCommand());
@@ -27,4 +27,7 @@ const configCmd = new Command('config').description('Configuration management');
 configCmd.addCommand(validateCommand());
 program.addCommand(configCmd);
 
-program.parse(process.argv);
+program.parseAsync(process.argv).catch((err: Error) => {
+  process.stderr.write(`[agentwall] ${err.message}\n`);
+  process.exitCode = 1;
+});

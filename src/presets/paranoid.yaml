@@ -26,13 +26,4 @@ redaction:
     - pii.ssn
     - pii.credit_cards
     - pii.ip_addresses
-    - secrets.api_keys.openai
-    - secrets.api_keys.aws
-    - secrets.api_keys.github
-    - secrets.api_keys.github_oauth
-    - secrets.api_keys.slack
-    - secrets.api_keys.slack_user
-    - secrets.private_keys
-    - secrets.jwt
-    - secrets.connection_strings
-    - secrets.passwords
+    - secrets.*

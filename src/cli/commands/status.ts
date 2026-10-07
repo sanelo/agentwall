@@ -13,10 +13,12 @@ export function statusCommand(): Command {
     .action((opts: { config: string }) => {
       console.log(chalk.bold('\n🛡️  AgentWall Status\n'));
 
+      let auditPath = join(homedir(), '.agentwall', 'audit.db');
       // Config status
       if (existsSync(opts.config)) {
         try {
           const config = loadConfig(opts.config);
+          auditPath = config.global.audit_path?.replace(/^~(?=\/|$)/, homedir()) ?? auditPath;
           const serverCount = Object.keys(config.servers ?? {}).length;
           const policyCount = (config.policies ?? []).length;
           console.log(`${chalk.green('✅')} Config: ${chalk.dim(opts.config)}`);
@@ -30,7 +32,7 @@ export function statusCommand(): Command {
           if (serverCount > 0) {
             console.log('\n  Configured servers:');
             for (const [name, def] of Object.entries(config.servers ?? {})) {
-              console.log(`   • ${chalk.cyan(name)} — ${chalk.dim(def.command)}`);
+              console.log(`   • ${chalk.cyan(name)} — ${chalk.dim(def.command ?? def.url ?? '')}`);
             }
           }
         } catch (err) {
@@ -43,7 +45,6 @@ export function statusCommand(): Command {
       }
 
       // Audit stats
-      const auditPath = join(homedir(), '.agentwall', 'audit.db');
       if (existsSync(auditPath)) {
         console.log(`\n${chalk.bold('Audit Log Stats:')}`);
         const store = new AuditStore(auditPath);
